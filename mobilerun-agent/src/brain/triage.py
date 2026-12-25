@@ -3,6 +3,7 @@
 import time
 from collections import deque
 
+from src.brain.pii_guard import PIIGuard
 from src.mobile.portal_ws import PortalEvent
 
 IGNORED_PACKAGES = {
@@ -34,4 +35,6 @@ class NotificationTriage:
 
         self._recent_keys[key] = now
         self.history.append(event)
-        return f"New notification from {event.app_package or 'phone'} — {event.title}: {event.body}"
+        safe_title = PIIGuard.redact(event.title)
+        safe_body = PIIGuard.redact(event.body)
+        return f"New notification from {event.app_package or 'phone'} — {safe_title}: {safe_body}"

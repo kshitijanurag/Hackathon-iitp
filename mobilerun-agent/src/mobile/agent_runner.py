@@ -44,6 +44,8 @@ class MobileAgentRunner:
         deep_link: str | None = None,
         app_package: str | None = None,
         vision: str = "on",
+        mask: bool = True,
+        no_record: bool = True,
         timeout: float = 120.0,
     ) -> TaskExecutionResult:
         """Optionally jump via deep link/app launch, then run mobilerun-agents."""
@@ -71,6 +73,10 @@ class MobileAgentRunner:
             "--vision",
             vision,
         ]
+        if mask:
+            cmd.append("--mask")
+        if no_record:
+            cmd.append("--no-record")
         if self.device_serial:
             cmd.extend(["-d", self.device_serial])
 
