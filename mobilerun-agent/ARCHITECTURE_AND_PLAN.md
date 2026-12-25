@@ -61,7 +61,7 @@ Combines **Screenless Pocket OS**, **Risk-Gated Guardrails**, and **Multilingual
 │ mobilerun │   │  via ADB      │   │ mobilerun-portal          │
 │  -agents  │   │  am start ... │   │ • WS :8081 (Notifs/SMS)   │
 │ (Gemini   │   │  (Skip 5 taps)│   │ • HTTP :8080 (UI Tree/    │
-│  2.5 Flash│   └───────┬───────┘   │   Screenshots/Actions)    │
+│  2.5Flash)│   └───────┬───────┘   │   Screenshots/Actions)    │
 └─────┬─────┘           │           └─────────────▲─────────────┘
       │                 │                         │
       └─────────────────▼─────────────────────────┘
@@ -74,6 +74,30 @@ Combines **Screenless Pocket OS**, **Risk-Gated Guardrails**, and **Multilingual
 3. **Interruptible Guardrails:**
    * **LOW RISK** (check ETA, mute chat, read notification, set timer) → executes immediately.
    * **HIGH RISK** (send message, confirm ride, place order, pay) → stages the action on screen, pauses before the final tap, reads the summary aloud, and waits for `"confirm"` or a live mid-sentence modification (`interrupted=True`).
+
+### 3A. Phone-Only Standalone Target Architecture (Zero Laptop)
+While the laptop + ADB setup above is used for rapid development and stage demos, the **final standalone product runs 100% on the Android phone** with no laptop or ADB:
+
+```text
+┌─────────────────────────── ANDROID PHONE ───────────────────────────┐
+│  [Bluetooth Earbuds / Mic & Speaker]                                │
+│         │  16kHz PCM in / 24kHz PCM out                             │
+│         ▼                                                           │
+│  [Foreground Voice Service] ◄──► Gemini Live API (WSS over 4G/Wi-Fi)│
+│         │  Tool Calls / Confirmations                               │
+│         ▼                                                           │
+│  [On-Device Orchestrator & Guardrails]                              │
+│         ├──► Android Intent Deep Links (startActivity)              │
+│         └──► AccessibilityService + NotificationListenerService     │
+│              (Read UI tree, tap/swipe/type, stream notifs & SMS)    │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+Two paths to ship on-device:
+1. **Native Android App (Kotlin APK — Recommended End Product):**
+   Extend `mobilerun-portal` (or pair a Kotlin companion app) with an Android Foreground Service using `AudioRecord`/`AudioTrack`, an OkHttp WebSocket client to Gemini Live API (`v1beta`), `NotificationListenerService`, and `AccessibilityService` + `startActivity(Intent)`. Install once—works locked in your pocket.
+2. **On-Device Python (Termux + Local Portal — Fastest Prototype):**
+   Run the Python `mobilerun-agent` directly inside **Termux** on the phone, communicating with `mobilerun-portal` locally at `http://127.0.0.1:8080` and `ws://127.0.0.1:8081` (no ADB or laptop required).
 
 ---
 
