@@ -24,3 +24,11 @@ __pycache__/
 .context_store.db
 .context_store.db-wal
 .context_store.db-shm
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.apk
+*.jks
+*.keystore
