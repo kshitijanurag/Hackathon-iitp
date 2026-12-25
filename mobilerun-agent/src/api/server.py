@@ -102,11 +102,21 @@ app.add_middleware(
 
 @app.get("/health")
 async def health() -> dict[str, Any]:
-    code, adb_state = await run_adb(["get-state"], serial=orchestrator.runner.device_serial)
+    remote_connected = orchestrator.remote_operator.is_connected
+    adb_connected = False
+    if not remote_connected:
+        code, adb_state = await run_adb(["get-state"], serial=orchestrator.runner.device_serial)
+        adb_connected = code == 0 and adb_state == "device"
     return {
         "status": "ok",
-        "device": orchestrator.runner.device_serial or "default",
-        "adb_connected": code == 0 and adb_state == "device",
+        "execution_mode": orchestrator.execution_mode,
+        "remote_connected": remote_connected,
+        "adb_connected": adb_connected,
+        "device": (
+            orchestrator.remote_operator.connection.info.device_name
+            if orchestrator.remote_operator.connection
+            else (orchestrator.runner.device_serial or "default")
+        ),
         "apps_cached": len(orchestrator.registry.category_defaults),
         "awaiting_confirmation": orchestrator.guardrails.has_pending,
     }
@@ -158,6 +168,60 @@ async def cancel_action() -> CommandResponse:
     reply = orchestrator.cancel_pending()
     await broadcaster.emit("reply", {"spoken_text": reply.spoken_text, "awaiting_confirmation": False})
     return CommandResponse(spoken_text=reply.spoken_text, awaiting_confirmation=False)
+
+
+@app.websocket("/ws/device")
+async def ws_device(ws: WebSocket, token: str | None = None) -> None:
+    """Zero-ADB outbound WebSocket endpoint for the Android AccessibilityService app."""
+    expected = os.getenv("API_AUTH_TOKEN", "").strip()
+    if expected and token != expected:
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    await ws.accept()
+    conn = orchestrator.remote_operator.attach(ws)
+    await broadcaster.emit("device_status", {"connected": True, "mode": "remote_ws"})
+
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if not isinstance(msg, dict):
+                continue
+
+            msg_type = msg.get("type")
+            if msg_type == "ping":
+                await ws.send_json({"type": "pong"})
+                continue
+
+            if msg_type == "device_hello":
+                conn.handle_incoming(msg)
+                if conn.info.installed_packages:
+                    orchestrator.registry.update_from_packages(conn.info.installed_packages)
+                logger.info(
+                    "Remote device hello: %s (SDK %d, %d packages)",
+                    conn.info.device_name,
+                    conn.info.android_sdk,
+                    len(conn.info.installed_packages),
+                )
+                continue
+
+            if msg_type == "notification":
+                event = PortalEvent(
+                    event_type="notification",
+                    app_package=str(msg.get("package") or ""),
+                    title=str(msg.get("title") or ""),
+                    body=str(msg.get("body") or ""),
+                    raw=msg,
+                )
+                await _on_portal_event(event)
+                continue
+
+            conn.handle_incoming(msg)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        orchestrator.remote_operator.detach(conn)
+        await broadcaster.emit("device_status", {"connected": False, "mode": orchestrator.execution_mode})
 
 
 @app.websocket("/ws/events")

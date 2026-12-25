@@ -1,4 +1,4 @@
-"""Central brain orchestrating dialect compilation, PII guardrails, and serialized execution."""
+"""Central brain orchestrating skill routing, context chaining, PII guardrails, and execution."""
 
 import asyncio
 import logging
@@ -8,7 +8,8 @@ from src.brain.app_registry import AppRegistry
 from src.brain.guardrails import GuardrailManager
 from src.brain.intent_compiler import IntentCompiler, SubTaskPlan
 from src.brain.pii_guard import PIIGuard
-from src.mobile.agent_runner import MobileAgentRunner
+from src.mobile.agent_runner import MobileAgentRunner, TaskExecutionResult
+from src.mobile.remote_operator import RemoteDeviceOperator
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ class OrchestratorReply:
     spoken_text: str
     awaiting_confirmation: bool = False
     is_payment: bool = False
+    skill_used: str = ""
     outcomes: list[str] | None = None
 
 
@@ -31,12 +33,42 @@ class VoiceOSOrchestrator:
         runner: MobileAgentRunner | None = None,
         compiler: IntentCompiler | None = None,
         registry: AppRegistry | None = None,
+        remote_operator: RemoteDeviceOperator | None = None,
     ) -> None:
         self.runner = runner or MobileAgentRunner()
         self.compiler = compiler or IntentCompiler()
         self.registry = registry or AppRegistry(device_serial=self.runner.device_serial)
+        self.remote_operator = remote_operator or RemoteDeviceOperator(cache=self.runner.cache)
         self.guardrails = GuardrailManager()
         self._device_lock = asyncio.Lock()
+
+    @property
+    def execution_mode(self) -> str:
+        return "remote_ws" if self.remote_operator.is_connected else "adb_fallback"
+
+    async def _run_goal(
+        self,
+        goal: str,
+        *,
+        max_steps: int,
+        deep_link: str | None = None,
+        app_package: str | None = None,
+    ) -> TaskExecutionResult:
+        """Prefer Zero-ADB /ws/device operator when connected; else fall back to ADB runner."""
+        async with self._device_lock:
+            if self.remote_operator.is_connected:
+                return await self.remote_operator.execute_goal(
+                    goal,
+                    max_steps=max_steps,
+                    deep_link=deep_link,
+                    app_package=app_package,
+                )
+            return await self.runner.execute_goal(
+                goal,
+                max_steps=max_steps,
+                deep_link=deep_link,
+                app_package=app_package,
+            )
 
     async def initialize(self) -> None:
         """Cache installed apps on the connected Android device."""
@@ -44,16 +76,18 @@ class VoiceOSOrchestrator:
         logger.info("Cached %d app category defaults", len(self.registry.category_defaults))
 
     async def handle_utterance(self, utterance: str) -> OrchestratorReply:
-        """Process a user voice command, compile it, and run safe subtasks."""
-        if not self.registry.category_defaults:
+        """Process a user voice command, route to the right skill, and run safe subtasks."""
+        if not self.registry.category_apps:
             await self.registry.refresh()
 
         safe_utterance = PIIGuard.redact(utterance)
         plan = await self.compiler.compile_command(safe_utterance, self.registry.summary_for_prompt())
+        logger.info("Compiled skill=%s lang=%s subtasks=%d", plan.skill_used, plan.user_language, len(plan.subtasks))
         return await self._execute_subtasks(
             plan.subtasks,
             utterance=safe_utterance,
             user_language=plan.user_language,
+            skill_used=plan.skill_used,
         )
 
     async def confirm_pending(self) -> OrchestratorReply:
@@ -64,13 +98,12 @@ class VoiceOSOrchestrator:
                 spoken_text="Nothing is waiting for confirmation, or the request expired."
             )
 
-        async with self._device_lock:
-            result = await self.runner.execute_goal(
-                pending.subtask.goal,
-                max_steps=pending.subtask.max_steps,
-                deep_link=pending.subtask.deep_link,
-                app_package=pending.subtask.app_package,
-            )
+        result = await self._run_goal(
+            pending.subtask.goal,
+            max_steps=pending.subtask.max_steps,
+            deep_link=pending.subtask.deep_link,
+            app_package=pending.subtask.app_package,
+        )
 
         outcomes = [PIIGuard.redact(result.summary)]
         if pending.remaining_subtasks:
@@ -102,14 +135,19 @@ class VoiceOSOrchestrator:
         *,
         utterance: str,
         user_language: str,
+        skill_used: str = "",
         prior_outcomes: list[str] | None = None,
     ) -> OrchestratorReply:
         outcomes = list(prior_outcomes or [])
 
         for idx, task in enumerate(subtasks):
+            goal = task.goal
+            if "{PREVIOUS_RESULT}" in goal and outcomes:
+                goal = goal.replace("{PREVIOUS_RESULT}", outcomes[-1])
+
             if self.guardrails.effective_risk(task) == "high":
                 prompt, is_payment = self.guardrails.stage(
-                    subtask=task,
+                    subtask=task.model_copy(update={"goal": goal}),
                     user_language=user_language,
                     original_utterance=utterance,
                     remaining=subtasks[idx + 1 :],
@@ -118,21 +156,24 @@ class VoiceOSOrchestrator:
                     spoken_text=PIIGuard.redact(prompt),
                     awaiting_confirmation=True,
                     is_payment=is_payment,
+                    skill_used=skill_used,
                     outcomes=outcomes,
                 )
 
-            async with self._device_lock:
-                result = await self.runner.execute_goal(
-                    task.goal,
-                    max_steps=task.max_steps,
-                    deep_link=task.deep_link,
-                    app_package=task.app_package,
-                )
+            result = await self._run_goal(
+                goal,
+                max_steps=task.max_steps,
+                deep_link=task.deep_link,
+                app_package=task.app_package,
+            )
             outcomes.append(PIIGuard.redact(result.summary))
 
-        spoken = await self.compiler.summarize_for_voice(utterance, user_language, outcomes)
+        spoken = await self.compiler.summarize_for_voice(
+            utterance, user_language, outcomes, skill_used=skill_used
+        )
         return OrchestratorReply(
             spoken_text=PIIGuard.redact(spoken),
             awaiting_confirmation=False,
+            skill_used=skill_used,
             outcomes=outcomes,
         )
