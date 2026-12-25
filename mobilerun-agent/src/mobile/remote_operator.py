@@ -155,6 +155,27 @@ class RemoteDeviceOperator:
             self._client = genai.Client(api_key=api_key)
         return self._client
 
+    async def reply_notification(self, notification_key: str, text: str) -> dict[str, Any]:
+        """Fast-path inline notification reply using Android Notification.Action RemoteInput."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command(
+            {
+                "type": "reply_notification",
+                "notification_key": notification_key,
+                "text": text,
+            },
+            timeout=10.0,
+        )
+
+    async def request_calendar_sync(self) -> dict[str, Any]:
+        """Ask the connected Android app to push upcoming CalendarContract events."""
+        conn = self.connection
+        if conn is None:
+            return {"ok": False, "error": "No remote phone connected."}
+        return await conn.send_command({"type": "sync_calendar"}, timeout=10.0)
+
     async def execute_goal(
         self,
         goal: str,

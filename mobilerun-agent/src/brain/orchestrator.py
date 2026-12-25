@@ -5,6 +5,7 @@ import logging
 from dataclasses import dataclass
 
 from src.brain.app_registry import AppRegistry
+from src.brain.context_store import ContextStore
 from src.brain.guardrails import GuardrailManager
 from src.brain.intent_compiler import IntentCompiler, SubTaskPlan
 from src.brain.pii_guard import PIIGuard
@@ -34,11 +35,13 @@ class VoiceOSOrchestrator:
         compiler: IntentCompiler | None = None,
         registry: AppRegistry | None = None,
         remote_operator: RemoteDeviceOperator | None = None,
+        context_store: ContextStore | None = None,
     ) -> None:
         self.runner = runner or MobileAgentRunner()
         self.compiler = compiler or IntentCompiler()
         self.registry = registry or AppRegistry(device_serial=self.runner.device_serial)
         self.remote_operator = remote_operator or RemoteDeviceOperator(cache=self.runner.cache)
+        self.context_store = context_store
         self.guardrails = GuardrailManager()
         self._device_lock = asyncio.Lock()
 
@@ -81,14 +84,28 @@ class VoiceOSOrchestrator:
             await self.registry.refresh()
 
         safe_utterance = PIIGuard.redact(utterance)
-        plan = await self.compiler.compile_command(safe_utterance, self.registry.summary_for_prompt())
+        apps_context = self.registry.summary_for_prompt()
+        if self.context_store is not None:
+            prefs = self.context_store.get_preferences()
+            if prefs:
+                pref_lines = "\n".join(f"- {k}: {v}" for k, v in prefs.items())
+                apps_context = f"{apps_context}\n\nUser preferences / aliases:\n{pref_lines}"
+        plan = await self.compiler.compile_command(safe_utterance, apps_context)
         logger.info("Compiled skill=%s lang=%s subtasks=%d", plan.skill_used, plan.user_language, len(plan.subtasks))
-        return await self._execute_subtasks(
+        reply = await self._execute_subtasks(
             plan.subtasks,
             utterance=safe_utterance,
             user_language=plan.user_language,
             skill_used=plan.skill_used,
         )
+        if self.context_store is not None:
+            self.context_store.record_audit(
+                category="command",
+                summary=safe_utterance,
+                risk_level="high" if reply.awaiting_confirmation else "low",
+                outcome=reply.spoken_text,
+            )
+        return reply
 
     async def confirm_pending(self) -> OrchestratorReply:
         """Execute a staged high-risk or payment action after explicit user confirmation."""

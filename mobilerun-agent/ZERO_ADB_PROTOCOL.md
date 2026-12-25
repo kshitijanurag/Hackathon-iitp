@@ -53,15 +53,29 @@ Populates `AppRegistry` on the backend without calling `adb shell pm list packag
 }
 ```
 
-### D. `notification` (unsolicited push from `NotificationListenerService`)
+### D. `os_event` (Unified Background OS Stream — Recommended)
+Push any Android OS signal in real time (notifications, calendar changes, calls, SMS, battery, network, location, foreground app, alarms):
 ```json
 {
-  "type": "notification",
-  "package": "com.whatsapp",
-  "title": "Rohan",
-  "body": "Are you free at 8?"
+  "type": "os_event",
+  "event_type": "notification | calendar_event | calendar_sync | call_state | sms | battery | network | location | foreground_app | alarm | device_state",
+  "source": "com.whatsapp",
+  "title": "Mom",
+  "body": "Are you free for dinner at 8?",
+  "metadata": {
+    "notification_key": "0|com.whatsapp|123|null|10245",
+    "has_inline_reply": true
+  }
 }
 ```
+Examples of `metadata` by `event_type`:
+* **`calendar_sync`:** `{ "events": [ { "event_id": "1", "title": "Team Sync", "start_ts": 1798200000, "end_ts": 1798203600, "location": "Meet" } ] }`
+* **`battery`:** `{ "level": 12, "charging": false }`
+* **`call_state`:** `{ "state": "idle | ringing | offhook", "number": "[optional]" }`
+* **`network`:** `{ "connected": true, "transport": "wifi | cellular | none" }`
+* **`location`:** `{ "place": "home | office | transit", "lat": 25.5, "lng": 85.1 }`
+
+*(Legacy `type: "notification"` frames are still accepted and automatically wrapped as `os_event`.)*
 
 ### E. `ping` (heartbeat every 15s)
 ```json
@@ -84,6 +98,8 @@ Every command includes a `request_id` string that the phone echoes back in `scre
 | `launch_app` | `package` | `packageManager.getLaunchIntentForPackage(pkg)` |
 | `open_uri` | `uri, package?` | `startActivity(Intent(ACTION_VIEW, Uri.parse(uri)))` |
 | `global_action` | `name: "back" \| "home" \| "recents"` | `performGlobalAction(...)` |
+| `reply_notification` | `notification_key, text` | Instant inline reply via cached `Notification.Action` + `RemoteInput` (0 UI taps!) |
+| `sync_calendar` | — | Query `CalendarContract.Instances` for next 24h and send `os_event` (`calendar_sync`) |
 | `request_user_input` | `message` | Speak via TTS + show prompt for manual PIN/biometric entry |
 
 ---

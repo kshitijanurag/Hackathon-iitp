@@ -21,3 +21,6 @@ __pycache__/
 *.apk
 *.log
 .task_cache.json
+.context_store.db
+.context_store.db-wal
+.context_store.db-shm
