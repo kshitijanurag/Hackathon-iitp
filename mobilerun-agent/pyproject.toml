@@ -1,0 +1,17 @@
+[project]
+name = "mobilerun-voice-os"
+version = "0.1.0"
+description = "Ambient hands-free Phone OS for Voice powered by Mobilerun and Gemini"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "mobilerun>=1.0.0",
+    "mobilerun-agents>=0.1.0",
+    "google-genai>=2.34.0",
+    "sounddevice>=0.5.0",
+    "numpy>=2.0.0",
+    "websockets>=14.0",
+    "python-dotenv>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "httpx>=0.28.0",
+]

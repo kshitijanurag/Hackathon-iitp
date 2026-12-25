@@ -118,6 +118,9 @@ To make execution fast and dynamic in the fewest steps possible:
    * Attaches a **Deep Link / Android Intent** whenever available (`wa.me`, `geo:`, `uber://`, `spotify:`) to skip home-screen scrolling and 4–5 menu taps.
    * Rewrites the goal into a **crisp, English UI-grounded instruction** for `mobilerun-agents` (cutting 12-step exploration down to **2–4 steps**).
    * Replies back to the user in their **same spoken language/dialect**.
+3. **Voice Response Summarizer (Never Read Raw Logs or Screens):**
+   * Raw UI trees, step logs (`tap_element`, `swipe`), timestamps, and long notification dumps stay **strictly in the background logs**—never spoken aloud.
+   * Before speaking, Gemini compresses the final outcome or notification thread into a **natural 1-sentence human summary** in the user's dialect (e.g., *"Cab 4 min me aa rahi hai aur mummy ko message bhej diya"* instead of reading app UI text verbatim).
 
 ---
 
