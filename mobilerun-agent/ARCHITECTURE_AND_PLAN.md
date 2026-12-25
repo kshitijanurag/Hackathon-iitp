@@ -1,0 +1,158 @@
+# Phone OS for Voice — Architecture & Implementation Plan
+
+An ambient, hands-free, cross-app Voice OS for Android powered by **Mobilerun (`mobilerun`, `mobilerun-portal`, `mobilerun-agents`)**, **Gemini Live API** (paid Cloud API), and **ADB (Wireless / USB)**.
+
+---
+
+## 1. Environment & Feasibility Notes
+
+* **Python Version:** `mobilerun` and `mobilerun-agents` require **Python 3.11–3.13** (Python 3.14 is not supported). Use `uv venv --python 3.12` inside `mobilerun-agent/` so your global Python 3.14 stays untouched.
+* **15-Step Limit:** `15` is only the default `max_steps` in Droidrun/Mobilerun.
+  * Override via CLI (`--steps 30`), `AgentConfig(max_steps=30, reasoning=True)`, or `config.yaml`.
+  * **Best practice:** Decompose multi-app voice commands into focused single-app sub-tasks and use **Android Deep Links** (`am start -a android.intent.action.VIEW -d ...`) so each sub-task completes in **3–8 steps**.
+
+---
+
+## 2. Recommended Voice Stack (STT / TTS / Dialogue)
+
+### Primary Choice: **Gemini Live API (`google-genai >= 3.0.0`, `v1beta`)**
+Because you are using the **paid Gemini Cloud API**, the Gemini Live API (`gemini-live-1` / `gemini-live-duplex-1`) replaces separate STT + LLM + TTS hops with a single bidirectional WebSocket stream:
+* **Audio I/O:** 16 kHz 16-bit PCM mono input (mic/earbuds) → 24 kHz 16-bit PCM output (speaker/earbuds).
+* **Built-in VAD & Barge-In:** Automatically detects user speech mid-response and emits `server_content.interrupted = True` so you can immediately flush the speaker playback queue.
+* **Multilingual Code-Switching:** Natively understands mixed Hindi/Hinglish/English commands and replies in the user's preferred language.
+* **Mid-Stream Tool Calling:** Invokes Python tools (`dispatch_mobile_task`, `confirm_action`, `read_notifications`) while maintaining conversational state.
+
+### Optional Modular Fallback
+If you ever want decoupled logging/models:
+* **STT:** Deepgram Nova-2/Nova-3 (streaming WebSocket) or local `faster-whisper`.
+* **TTS:** Cartesia Sonic / ElevenLabs Flash v2.5 (cloud) or Kokoro-82M (local).
+
+---
+
+## 3. System Architecture
+
+Combines **Screenless Pocket OS**, **Risk-Gated Guardrails**, and **Multilingual Code-Switching**:
+
+```text
+  [Earbuds / Mic & Speaker]
+             │  16kHz PCM in / 24kHz PCM out (PyAudio / sounddevice)
+             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│ 1. VOICE & DIALOGUE LAYER (Gemini Live API - Bidirectional WS)  │
+│    • Always-on VAD + Barge-in interruption handling             │
+│    • Multilingual code-switching (Hinglish / English)           │
+│    • Proactive Triage: summarizes incoming notifications        │
+└──────────────┬──────────────────────────────────▲───────────────┘
+               │ Tool Calls                       │ Status / Results
+               ▼                                  │
+┌─────────────────────────────────────────────────────────────────┐
+│ 2. BRAIN & GUARDRAIL ROUTER (Python Asyncio Orchestrator)       │
+│    • Decomposes 1 breath → ordered/parallel sub-tasks           │
+│    • Risk Classifier:                                           │
+│       - LOW RISK (read, mute, timer, check ETA) → Auto-execute  │
+│       - HIGH RISK (send msg, book ride, pay) → Pause & Confirm  │
+│    • Deep-Link Accelerator (jumps straight to WhatsApp/Maps/etc)│
+└──────────────┬──────────────────────────────────▲───────────────┘
+               │                                  │
+      ┌────────┴────────┐                ┌────────┴────────┐
+      ▼                 ▼                │                 │
+┌───────────┐   ┌───────────────┐   ┌────┴─────────────────┴────┐
+│ 3. HANDS  │   │  DEEP LINKS   │   │ 4. CONTEXT STREAM         │
+│ mobilerun │   │  via ADB      │   │ mobilerun-portal          │
+│  -agents  │   │  am start ... │   │ • WS :8081 (Notifs/SMS)   │
+│ (Gemini   │   │  (Skip 5 taps)│   │ • HTTP :8080 (UI Tree/    │
+│  2.5 Flash│   └───────┬───────┘   │   Screenshots/Actions)    │
+└─────┬─────┘           │           └─────────────▲─────────────┘
+      │                 │                         │
+      └─────────────────▼─────────────────────────┘
+             [ Android Device via Wireless ADB ]
+```
+
+### Core Flows
+1. **Proactive Screenless Triage:** `mobilerun-portal` pushes notifications and SMS over WebSocket (`ws://localhost:8081`). The triage module batches them and triggers Gemini Live to whisper a 1-sentence brief (e.g., *"Rohan asked if you've left—want me to reply with your Maps ETA?"*).
+2. **One-Breath Multi-App Macros:** A single sentence is split into sub-tasks sharing context (e.g., ETA from Maps is injected into the WhatsApp reply).
+3. **Interruptible Guardrails:**
+   * **LOW RISK** (check ETA, mute chat, read notification, set timer) → executes immediately.
+   * **HIGH RISK** (send message, confirm ride, place order, pay) → stages the action on screen, pauses before the final tap, reads the summary aloud, and waits for `"confirm"` or a live mid-sentence modification (`interrupted=True`).
+
+---
+
+## 4. Target Repository Structure (`mobilerun-agent/`)
+
+```text
+mobilerun-agent/
+├── pyproject.toml              # uv project (Python 3.12)
+├── config.yaml                 # Mobilerun AgentConfig (max_steps: 25, reasoning: true)
+├── .env.example                # GEMINI_API_KEY, PORTAL_AUTH_TOKEN, ADB_DEVICE
+├── ARCHITECTURE_AND_PLAN.md    # This document
+├── src/
+│   ├── main.py                 # Entrypoint: Portal WS listener + Gemini Live voice loop
+│   ├── voice/
+│   │   ├── audio_io.py         # Mic capture (16kHz) & speaker queue (24kHz) with flush()
+│   │   └── live_session.py     # Gemini Live API bidirectional WS + tool calls + barge-in
+│   ├── brain/
+│   │   ├── orchestrator.py     # Multi-app task decomposition & shared context
+│   │   ├── guardrails.py       # LOW vs HIGH risk state machine
+│   │   └── triage.py           # Notification filtering & 1-sentence brief generator
+│   ├── mobile/
+│   │   ├── agent_runner.py     # mobilerun-agents wrapper (custom max_steps)
+│   │   ├── deep_links.py       # ADB intent launchers (WhatsApp, Maps, Spotify, Uber, etc.)
+│   │   └── portal_ws.py        # mobilerun-portal WS (:8081) & HTTP (:8080) client
+│   └── ui/
+│       └── dashboard.py        # Live transcript + risk tag + action log for demo
+└── scripts/
+    ├── setup_device.ps1        # Wireless ADB check + port forwarding (8080, 8081)
+    └── dry_run.py              # Single-command smoke test without voice
+```
+
+---
+
+## 5. Wireless ADB Debugging Setup (Same Wi-Fi Network)
+
+Since your laptop and Android phone are on the same Wi-Fi network, you can connect completely wirelessly (Android 11+):
+
+1. **On your Android Phone:**
+   * Go to **Settings → About Phone** and tap **Build Number** 7 times to enable **Developer Options**.
+   * Go to **Settings → System → Developer Options**.
+   * Enable **Wireless debugging** (and **USB debugging** as backup).
+   * Tap **Wireless debugging → Pair device with pairing code**.
+   * Note the **IP address & pairing port** (e.g., `192.168.1.45:37123`) and the **6-digit pairing code**.
+
+2. **On your Laptop (PowerShell):**
+   ```powershell
+   # Step 1: Pair once using the pairing port and code shown on the phone
+   adb pair 192.168.1.45:37123
+   # Enter the 6-digit pairing code when prompted
+
+   # Step 2: Connect using the main IP:Port shown on the Wireless debugging screen (different from pairing port!)
+   adb connect 192.168.1.45:41234
+
+   # Step 3: Verify connection
+   adb devices -l
+   ```
+
+3. **Install & Configure `mobilerun-portal` on the Phone:**
+   * Install the `mobilerun-portal` APK (`adb install mobilerun-portal.apk` or install directly on phone).
+   * Open **Mobilerun Portal** on the phone and grant:
+     * **Accessibility Service** permission
+     * **Notification Access** permission
+     * **SMS / Overlay** permissions (if prompted)
+   * Enable the **Local HTTP (`8080`)** and **WebSocket (`8081`)** server in Portal settings and note the auth token.
+   * Forward the ports over your wireless ADB connection:
+     ```powershell
+     adb forward tcp:8080 tcp:8080
+     adb forward tcp:8081 tcp:8081
+     ```
+
+*(Tip: Once connected via Wireless ADB, `scrcpy` also works wirelessly for your hackathon projector demo!)*
+
+---
+
+## 6. Step-by-Step Build & Dry-Run Checklist
+
+- [ ] **Phase 1 — Device & Portal:** Connect phone via Wireless ADB, install `mobilerun-portal`, grant Accessibility + Notification access, forward ports `8080` and `8081`.
+- [ ] **Phase 2 — Python 3.12 Environment:** Initialize `uv` project in `mobilerun-agent/` with Python 3.12, install `mobilerun`, `mobilerun-agents`, `google-genai`, `sounddevice`, `numpy`, `websockets`, `python-dotenv`.
+- [ ] **Phase 3 — Dry Run:** Run `dry_run.py` to verify Portal WebSocket events + a single `mobilerun-agents` command with Gemini Flash.
+- [ ] **Phase 4 — Voice Loop:** Implement `audio_io.py` + `live_session.py` and test hands-free mic/earbud conversation with barge-in.
+- [ ] **Phase 5 — Brain & Guardrails:** Wire up `orchestrator.py`, `deep_links.py`, `guardrails.py`, and `triage.py`.
+- [ ] **Phase 6 — Demo Polish:** Pair `scrcpy` wireless mirror with the live action/transcript dashboard.

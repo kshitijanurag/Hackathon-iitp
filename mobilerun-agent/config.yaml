@@ -1,0 +1,31 @@
+agent:
+  max_steps: 25
+  settle_delay: 0.8
+profiles:
+  manager:
+    provider: gemini
+    model: gemini-2.5-flash
+    temperature: 0.2
+  executor:
+    provider: gemini
+    model: gemini-2.5-flash
+    temperature: 0.1
+  app_opener:
+    provider: gemini
+    model: gemini-2.5-flash
+    temperature: 0.0
+  structured_output:
+    provider: gemini
+    model: gemini-2.5-flash
+    temperature: 0.0
+  fast_agent:
+    provider: gemini
+    model: gemini-2.5-flash
+    temperature: 0.2
+setups:
+  voice_os:
+    selector: fast_agent
+default_setup: voice_os
+tracing: {}
+recording:
+  enabled: false
