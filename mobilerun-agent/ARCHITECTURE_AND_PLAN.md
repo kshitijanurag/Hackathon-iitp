@@ -13,19 +13,28 @@ An ambient, hands-free, cross-app Voice OS for Android powered by **Mobilerun (`
 
 ---
 
-## 2. Recommended Voice Stack (STT / TTS / Dialogue)
+## 2. Recommended Voice Stack (Google / Gemini Only + Free Alternatives)
 
-### Primary Choice: **Gemini Live API (`google-genai >= 3.0.0`, `v1beta`)**
-Because you are using the **paid Gemini Cloud API**, the Gemini Live API (`gemini-live-1` / `gemini-live-duplex-1`) replaces separate STT + LLM + TTS hops with a single bidirectional WebSocket stream:
+### Option A (Primary — Paid Gemini Live API, All-in-One)
+Use **Gemini Live API** (`google-genai >= 3.0.0`, `v1beta`) with `gemini-live-1`, `gemini-live-duplex-1`, or `gemini-2.5-flash-native-audio-latest` (verified available on your key). It replaces separate STT + LLM + TTS hops with one bidirectional WebSocket stream:
 * **Audio I/O:** 16 kHz 16-bit PCM mono input (mic/earbuds) → 24 kHz 16-bit PCM output (speaker/earbuds).
 * **Built-in VAD & Barge-In:** Automatically detects user speech mid-response and emits `server_content.interrupted = True` so you can immediately flush the speaker playback queue.
-* **Multilingual Code-Switching:** Natively understands mixed Hindi/Hinglish/English commands and replies in the user's preferred language.
-* **Mid-Stream Tool Calling:** Invokes Python tools (`dispatch_mobile_task`, `confirm_action`, `read_notifications`) while maintaining conversational state.
+* **Multilingual & Dialect Code-Switching:** Natively understands Hindi/Hinglish/regional dialects and replies in the user's spoken language.
+* **Mid-Stream Tool Calling:** Invokes tools (`dispatch_mobile_task`, `confirm_action`, `read_notifications`) while maintaining conversational state.
 
-### Optional Modular Fallback
-If you ever want decoupled logging/models:
-* **STT:** Deepgram Nova-2/Nova-3 (streaming WebSocket) or local `faster-whisper`.
-* **TTS:** Cartesia Sonic / ElevenLabs Flash v2.5 (cloud) or Kokoro-82M (local).
+### Option B (Google / Gemini Separate STT & TTS)
+If you want decoupled STT and TTS using **only Gemini/Google models** (verified on your key):
+* **STT:** `gemini-transcribe-live-1` (streaming live transcription) or audio input to `gemini-2.5-flash`.
+* **TTS:** `gemini-2.5-flash-preview-tts` / `gemini-3.8-flash-tts` (supports Hindi, English, and natural conversational tone).
+
+### Option C (100% Free / Zero-Cost Alternatives)
+To save Gemini audio credits or run offline on-device:
+* **Android Built-in Google STT & TTS (Free, On-Device):**
+  * **STT:** Android `SpeechRecognizer` (Google Speech Services — free, supports Hindi, Indian English, and regional dialects).
+  * **TTS:** Android `TextToSpeech` (Google TTS engine built into Android — free, offline-capable).
+* **Local / Open-Source (Laptop or Termux):**
+  * **STT:** `faster-whisper` (free, runs locally).
+  * **TTS:** `Kokoro-82M` (free, local) or `edge-tts` (free).
 
 ---
 
@@ -99,6 +108,17 @@ Two paths to ship on-device:
 2. **On-Device Python (Termux + Local Portal — Fastest Prototype):**
    Run the Python `mobilerun-agent` directly inside **Termux** on the phone, communicating with `mobilerun-portal` locally at `http://127.0.0.1:8080` and `ws://127.0.0.1:8081` (no ADB or laptop required).
 
+### 3B. Dynamic Dialect-to-Action Compiler (Zero App-Name Prompting)
+Users should speak naturally in any **local dialect / code-switched language** (Hindi, Hinglish, Bhojpuri, Tamil, etc.) **without naming apps or UI steps** (e.g., *"Bhai ghar jaane ke liye gaadi book kar de aur mummy ko bol de 20 min me aa raha hu"*).
+
+To make execution fast and dynamic in the fewest steps possible:
+1. **Installed App Registry (`app_registry.py`):** On startup, the agent caches the user's installed packages and preferred category defaults (e.g., `ride → Uber/Ola`, `messaging → WhatsApp`, `food → Zomato/Swiggy`, `music → Spotify/YT Music`).
+2. **Intent Compiler (`intent_compiler.py`):** Gemini translates the raw dialect utterance into a structured, minimal execution plan:
+   * Infers the right app(s) from the App Registry.
+   * Attaches a **Deep Link / Android Intent** whenever available (`wa.me`, `geo:`, `uber://`, `spotify:`) to skip home-screen scrolling and 4–5 menu taps.
+   * Rewrites the goal into a **crisp, English UI-grounded instruction** for `mobilerun-agents` (cutting 12-step exploration down to **2–4 steps**).
+   * Replies back to the user in their **same spoken language/dialect**.
+
 ---
 
 ## 4. Target Repository Structure (`mobilerun-agent/`)
@@ -115,6 +135,8 @@ mobilerun-agent/
 │   │   ├── audio_io.py         # Mic capture (16kHz) & speaker queue (24kHz) with flush()
 │   │   └── live_session.py     # Gemini Live API bidirectional WS + tool calls + barge-in
 │   ├── brain/
+│   │   ├── app_registry.py     # Discovers installed apps & maps categories (ride, chat, food)
+│   │   ├── intent_compiler.py  # Dialect → minimal English UI sub-tasks + deep links
 │   │   ├── orchestrator.py     # Multi-app task decomposition & shared context
 │   │   ├── guardrails.py       # LOW vs HIGH risk state machine
 │   │   └── triage.py           # Notification filtering & 1-sentence brief generator
