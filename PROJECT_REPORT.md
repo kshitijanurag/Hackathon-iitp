@@ -1,17 +1,18 @@
 # Phone OS for Voice — Complete Project Report
 
-> **An ambient, hands-free, multilingual Android Voice OS that completes real cross-app tasks with zero app-specific integrations, built-in PII redaction, deterministic payment guardrails, and a Zero-ADB upgrade path.**
+> **A next-generation AI Accessibility Layer for Android that empowers less tech-savvy, elderly, and specially-abled users to control every app seamlessly through natural voice in their own language—with built-in PII redaction, deterministic payment guardrails, and a Zero-ADB upgrade path.**
 
 ---
 
 ## 1. Problem Statement
 
-Modern smartphone voice assistants (Siri, Google Assistant) break down the moment a task lives inside a third-party app without custom assistant integrations:
-* *"Reply to Rohan on WhatsApp with my Maps ETA, then mute the office group."* → Fails.
-* *"Amazon pe wireless earphones compare karke best option order ke liye ready karo."* → Opens a web search or refuses.
-* **Language Barrier:** Hundreds of millions of users speak naturally in **Hindi, Hinglish, Marathi, Tamil, Bhojpuri**, or mixed dialects while app UIs are strictly in English.
-* **Trust & Privacy Gap:** Users cannot safely let an autonomous agent touch messaging, payments, or notifications if raw OTPs, cards, UPI IDs, and passwords leak into LLM prompts, logs, or public speaker output—or if an agent accidentally confirms a payment.
-* **UX Friction:** Standard assistants dump verbose logs or raw notifications instead of giving a crisp, human 1-sentence brief.
+Today's smartphones are designed for sighted, fluent-English, tech-savvy users who can navigate nested menus and tiny touch targets. That leaves **millions of less tech-savvy users (elderly parents, first-time smartphone users, non-English-first speakers) and specially-abled people (visually impaired or motor-impaired users)** locked out of everyday digital tasks:
+
+* **Accessibility Gap (TalkBack & Voice Access Fall Short):** Built-in accessibility tools force users to memorize exact button labels or step through screens one tedious tap at a time. They fail on complex multi-app goals like *"Reply to Rohan on WhatsApp with my Maps ETA"* or *"Find the best earphone under budget on Amazon."*
+* **Language & Digital Literacy Barrier:** Users think and speak in **Hindi, Hinglish, Marathi, Tamil, Bhojpuri**, or regional dialects without knowing app names or English UI terms—yet most apps are strictly in English.
+* **Third-Party App Silos:** Standard assistants (Siri, Google Assistant) stop working the moment an action lives inside a third-party app without custom integrations.
+* **Safety, Scam & Privacy Risk:** Elderly and less tech-savvy users are the most vulnerable to accidental payments, confusing checkout pages, or leaking OTPs/UPI IDs/card numbers aloud or to cloud prompts.
+* **Cognitive Overload:** Reading raw screen elements, step logs, or 14 unread notifications verbatim overwhelms users instead of giving one calm, clear spoken sentence.
 
 ---
 
